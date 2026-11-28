@@ -19,7 +19,8 @@ They are meant to document what was done, not to be run as-is. Please refer to t
 | 3 | `3_differential_expression_gsea.py` | Pseudobulk differential expression per cell type and condition (age, sex, CMV serostatus, antibody titers; batch-adjusted), filtering of lowly expressed genes (logCPM < 1 per cell type), and gene set enrichment (fgsea, GO / Hallmark / Reactome) on Wald-statistic-ranked genes | PyDESeq2, fgsea, msigdbr |
 | 4 | `4_LoY_differential_expression_mast.R` | Differential expression between cells with and without mosaic loss of Y (LoY)| MAST (mixed-effects hurdle model) |
 | 5 | `5_scCODA.py` | Cell type compositional analysis| pertpy (scCODA) |
-| 6 | `6_eqtl_mapping_pipleine summary.sh` | QTL mapping from WGS genotypes: PCs as covariates, cis-QTL mapping, SuSiE fine-mapping, permutation-based FDR; run at lineage and cell type level, per condition, for response QTLs (IAV − NS, COV − NS) and for UTR-isoform usage QTLs | PCAForQTL, MatrixEQTL, susieR |
+| 6 | `6_eqtl_mapping_pipleine summary.sh` | QTL mapping from WGS genotypes: PCs as covariates, cis-QTL mapping (eQTLs,responseQTLs, isoformQTLs), SuSiE fine-mapping, permutation-based FDR
+| PCAForQTL, MatrixEQTL, susieR |
 | 7 | `7_wui_isoform_usage_new.py` | Weighted UTR index (WUI): one isoform-usage score per gene, per cell type and condition, used as the feature for isoform-usage QTLs | scUTRquant output |
 
 
