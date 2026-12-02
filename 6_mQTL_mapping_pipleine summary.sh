@@ -3,7 +3,7 @@
 # QTL mapping from WGS genotypes and single-cell pseudobulk phenotypes
 # (simplified overview: paths, SLURM settings and file bookkeeping omitted)
 #
-# Four R scripts run in this order:
+# Four R scripts run in this order: all in Raw scripts
 #   1. PCs.R              -> principal components of each phenotype matrix
 #   2. MatrixQTL_core.R  -> tests every variant near every feature (association)
 #   3. Susie_core.R       -> fine-maps the associations (which variants, how many signals)
