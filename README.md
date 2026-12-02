@@ -22,7 +22,7 @@ They are meant to document what was done, not to be run as-is. Please refer to t
 | 6 | `6_eqtl_mapping_pipleine summary.sh` | QTL mapping from WGS genotypes: PCs as covariates, cis-QTL mapping (eQTLs,responseQTLs, isoformQTLs), SuSiE fine-mapping, permutation-based FDR| PCAForQTL, MatrixEQTL, susieR |
 | 7 | `7_wui_isoform_usage_new.py` | Weighted UTR index (WUI): one isoform-usage score per gene, per cell type and condition, used as the feature for isoform-usage QTLs | scUTRquant output |
 | 8 | `8_scDRS.sh` | Enrichment of GWAS trait signal in immune cell states: gene-level association from GWAS summary statistics (MAGMA), trait gene sets, disease scores on the pseudobulk logCPM object compared with matched control gene sets, and results summarized per cell type × condition | MAGMA, scDRS |
-
+| 9 | `9_LoY_calling_and_proportions.py` | Mosaic loss of Y (LoY) in single cells: Y expression per cell, second-round quality control, LoY calling in men from raw Y counts and female-derived noise thresholds, and per-donor LoY proportions by cell type | scanpy, pandas|
 ## Data availability
 
 Raw and processed data are not included in this repository but elsewhere. See the data availability statement of the paper.
