@@ -20,7 +20,7 @@
 ################################################################################
 # GWAS summary statistics, one file per trait, reformatted to the columns
 #   SNP, P (p-value), N (sample size)
-# Reference genotype panel (PLINK format) for SNP positions and LD
+# Reference genotype panel (PLINK format) for SNP positions and LD- 1000 Genomes EUR
 # Gene coordinates (NCBI build 38)
 # Pseudobulk object: samples x genes, normalized logCPM, with a column
 #   "ct_cond" = cell type x condition
@@ -50,7 +50,7 @@ magma \
 # STEP 2 - REFORMAT MAGMA OUTPUT FOR scDRS
 ################################################################################
 # MAGMA gene results are converted to a table of gene and gene-level p-value,
-# with gene identifiers matched to those of the pseudobulk object (Ensembl IDs).
+# with gene identifiers matched to those of the pseudobulk object.
 
 
 ################################################################################
