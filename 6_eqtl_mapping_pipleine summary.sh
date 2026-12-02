@@ -1,5 +1,5 @@
 #!/bin/bash
-################################################################################
+########################################################################
 # QTL mapping from WGS genotypes and single-cell pseudobulk phenotypes
 # (simplified overview: paths, SLURM settings and file bookkeeping omitted)
 #
