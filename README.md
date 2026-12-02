@@ -6,9 +6,9 @@ Single-cell RNA-seq of PBMCs from the Milieu Intérieur cohort, stimulated with 
 
 ## About this code
 
-The files in this repository are **simplified, annotated overviews of the scRNA-seq analysis workflow**. They were generated and cleaned with [Claude](https://claude.ai) (Anthropic) from the raw processing code used for the analyses. File paths, cluster (SLURM) settings, sample bookkeeping and logging were removed so that the main steps and key parameters are easy to follow.
+The files in this repository are **simplified, annotated overviews of the scRNA-seq analysis workflow**. They were generated and cleaned with [Claude](https://claude.ai) (Anthropic) from the raw processing code used for the analyses in the Raw scripts folder. File paths, cluster (SLURM) settings, sample bookkeeping and logging were removed so that the main steps and key parameters are easy to follow.
 
-They are meant to document what was done, not to be run as-is. Please refer to the Methods of the paper for full details and parameter choices. For questions about any of the analyses, open an issue in this repository or send an email at masharaw@pasteur.fr.
+They are meant to document what was done, not to be run as-is. Please refer to the Methods of the paper and Raw scripts for full details and parameter choices. For questions about any of the analyses, open an issue in this repository or send an email at masharaw@pasteur.fr.
 
 ## Files
 
