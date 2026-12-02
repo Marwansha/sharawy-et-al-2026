@@ -1,0 +1,448 @@
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib.patches as mpatches
+import seaborn as sns
+import networkx as nx
+import os
+from tqdm import tqdm
+from scipy.stats import binom
+ 
+CS_COLS      = ['celltype', 'condition', 'eqtl_type', 'top_component']
+CONTEXT_COLS = ['celltype', 'condition', 'eqtl_type']
+OUTPUT_DIR   = "/pasteur/helix/projects/LabExMI/singleCell/V3/scRNA_NS_IAV_COV/results/19_eqtl_outputs/figure_graph_aggregate_V4"
+FIG_DIR      = f"{OUTPUT_DIR}/figures"
+os.makedirs(FIG_DIR, exist_ok=True)
+os.makedirs(f"{OUTPUT_DIR}/", exist_ok=True)
+ 
+STAT_COLS = ['snps', 'statistic', 'pvalue', 'beta', 'se', 'R2',
+             'pip_top_component', 'pos']
+ 
+ 
+# ═══════════════════════════════════════════════════════════════════════════════
+# CORE FUNCTION
+# ═══════════════════════════════════════════════════════════════════════════════
+ 
+def process_gene(gene_df, gene_name, save_fig=True):
+ 
+    # ── step 1: CS info ───────────────────────────────────────────────────────
+    cs_info = (gene_df
+               .groupby(CS_COLS)
+               .agg(
+                   snp_set   = ('snps', set),
+                   n_snps    = ('snps', 'nunique'),
+                   best_pip  = ('pip_top_component', 'max'),
+                   total_pip = ('pip_top_component', 'sum'),
+                   best_pval = ('pvalue', 'min'),
+               )
+               .reset_index())
+ 
+    # ── step 2: graph ─────────────────────────────────────────────────────────
+    G = nx.Graph()
+    G.add_nodes_from(cs_info.index)
+    for i in range(len(cs_info)):
+        for j in range(i + 1, len(cs_info)):
+            if all(cs_info.iloc[i][c] == cs_info.iloc[j][c] for c in CONTEXT_COLS):
+                continue
+            set_i  = cs_info.iloc[i]['snp_set']
+            set_j  = cs_info.iloc[j]['snp_set']
+            shared = set_i & set_j
+            if shared:
+                overlap = len(shared) / min(len(set_i), len(set_j))
+                if overlap >= 0.5:
+                    G.add_edge(i, j, n_shared=len(shared), overlap=overlap)
+ 
+    # ── step 3: components → signal_id ───────────────────────────────────────
+    components = sorted(
+        nx.connected_components(G),
+        key=lambda c: cs_info.loc[list(c), 'total_pip'].sum(),
+        reverse=True
+    )
+    cs_info['signal_id'] = 0
+    for sig_id, comp in enumerate(components, start=1):
+        cs_info.loc[list(comp), 'signal_id'] = sig_id
+ 
+    # ── step 4: annotate all rows ─────────────────────────────────────────────
+    gene_sig = gene_df.merge(cs_info[CS_COLS + ['signal_id']], on=CS_COLS)
+ 
+    # ── step 5: lead SNP per signal ───────────────────────────────────────────
+    signal_leads = []
+    for sig_id, sig_cs in cs_info.groupby('signal_id'):
+        n_cs     = len(sig_cs)
+        sig_rows = gene_sig[gene_sig['signal_id'] == sig_id]
+ 
+        pip_scores      = sig_rows.groupby('snps')['pip_top_component'].sum()
+        pip_snp         = pip_scores.idxmax()
+        pip_score       = pip_scores.max()
+        n_cs_with_pip   = sig_cs['snp_set'].apply(lambda s: pip_snp in s).sum()
+        pct_cs_with_pip = n_cs_with_pip / n_cs
+        pip_in_all      = (n_cs_with_pip == n_cs)
+ 
+        all_snps        = set().union(*sig_cs['snp_set'])
+        snp_counts      = {s: sig_cs['snp_set'].apply(lambda x: s in x).sum()
+                           for s in all_snps}
+        max_share       = max(snp_counts.values())
+        top_shared_snps = [s for s, cnt in snp_counts.items() if cnt == max_share]
+        tie_flag        = len(top_shared_snps) > 1
+        most_shared_snp   = pip_scores.reindex(top_shared_snps).idxmax()
+        most_shared_count = snp_counts[most_shared_snp]
+ 
+        if n_cs < 3:
+            pct_thresh    = 1.0
+            lead_snp      = pip_snp
+            lead_replaced = False
+        else:
+            k_thresh   = binom.ppf(0.01, n_cs, 0.95)
+            pct_thresh = k_thresh / n_cs
+            if pct_cs_with_pip >= pct_thresh:
+                lead_snp      = pip_snp
+                lead_replaced = False
+            else:
+                lead_snp      = most_shared_snp
+                lead_replaced = (lead_snp != pip_snp)
+ 
+        signal_leads.append({
+            'signal_id'            : sig_id,
+            'n_CS'                 : n_cs,
+            'top_pip_snp'          : pip_snp,
+            'top_pip_score'        : round(pip_score, 3),
+            'n_CS_with_pip_snp'    : n_cs_with_pip,
+            'pct_CS_with_pip'      : round(pct_cs_with_pip * 100, 1),
+            'pip_snp_in_all_CS'    : pip_in_all,
+            'pct_thresh_used'      : round(pct_thresh * 100, 1),
+            'most_shared_snp'      : most_shared_snp,
+            'n_CS_with_shared_snp' : most_shared_count,
+            'pct_CS_shared'        : round(most_shared_count / n_cs * 100, 1),
+            'shared_snp_tie'       : tie_flag,
+            'lead_snp'             : lead_snp,
+            'lead_was_replaced'    : lead_replaced,
+        })
+ 
+    signal_leads_df = pd.DataFrame(signal_leads)
+    any_replaced    = signal_leads_df['lead_was_replaced'].any()
+ 
+    # ── step 6: CS-shaped output ──────────────────────────────────────────────
+    # Base: one row per (celltype, condition, eqtl_type, top_component)
+    # i.e. cs_info shape — this is the skeleton
+    result = cs_info[CS_COLS + ['signal_id', 'snp_set', 'n_snps',
+                                 'best_pip', 'total_pip', 'best_pval']].copy()
+ 
+    # Attach signal-level metadata (lead_snp, top_pip_snp, etc.)
+    result = result.merge(
+        signal_leads_df[['signal_id', 'lead_snp', 'top_pip_snp',
+                          'most_shared_snp', 'lead_was_replaced',
+                          'n_CS', 'pct_CS_shared', 'pip_snp_in_all_CS',
+                          'pct_thresh_used', 'shared_snp_tie']],
+        on='signal_id', how='left'
+    )
+ 
+    # ── lead SNP stats per context ────────────────────────────────────────────
+    # Look up beta/pvalue/se/R2 etc. for the lead SNP in each CONTEXT_COLS
+    # (ignoring top_component so a lead from component=1 fills component=2 too)
+    lead_stats = (
+        gene_df[gene_df['snps'].isin(signal_leads_df['lead_snp'].unique())]
+        .sort_values('pip_top_component', ascending=False)
+        [CONTEXT_COLS + STAT_COLS]
+        .drop_duplicates(subset=CONTEXT_COLS + ['snps'])
+    )
+ 
+    result = result.merge(
+        lead_stats.rename(columns={'snps': 'lead_snp'}),
+        on=CONTEXT_COLS + ['lead_snp'],
+        how='left'
+    )
+    # 'snps' column = lead_snp for clarity
+    result['snps'] = result['lead_snp']
+ 
+    # ── fallback: lead SNP not tested in this context → use CS top-PIP SNP ───
+    missing_mask = result['pvalue'].isna()
+    if missing_mask.any():
+        print(f"⚠  {missing_mask.sum()} CS row(s) — lead SNP absent from context "
+              f"→ using CS top-PIP SNP as fallback")
+ 
+        # top-PIP SNP stats per CS (from raw input)
+        fallback_stats = (
+            gene_df
+            .sort_values('pip_top_component', ascending=False)
+            .drop_duplicates(subset=CS_COLS)          # best row per CS
+            [CS_COLS + STAT_COLS]
+            .rename(columns={'snps': 'fallback_snp'})
+        )
+ 
+        stat_cols_no_snps = [c for c in STAT_COLS if c != 'snps'
+                             and c in result.columns]
+ 
+        ok_rows      = result[~missing_mask].copy()
+        ok_rows['fallback_snp']      = np.nan
+        ok_rows['fallback_snp_used'] = False
+ 
+        missing_rows = (result[missing_mask]
+                        .drop(columns=stat_cols_no_snps + ['snps'], errors='ignore')
+                        .copy())
+        missing_rows = missing_rows.merge(fallback_stats, on=CS_COLS, how='left')
+        missing_rows['snps']              = missing_rows['fallback_snp']
+        missing_rows['fallback_snp_used'] = True
+ 
+        result = (pd.concat([ok_rows, missing_rows], ignore_index=True)
+                    .sort_values(CS_COLS)
+                    .reset_index(drop=True))
+    else:
+        result['fallback_snp']      = np.nan
+        result['fallback_snp_used'] = False
+ 
+    # ── sanity check ──────────────────────────────────────────────────────────
+    still_missing = result['pvalue'].isna()
+    if still_missing.any():
+        print(f"❌  {still_missing.sum()} row(s) still missing stats after fallback")
+        print(result.loc[still_missing, CS_COLS + ['lead_snp', 'signal_id']]
+              .to_string(index=False))
+ 
+    # ── duplicate_signal_in_context flag ─────────────────────────────────────
+    # True when a context has ≥2 CS assigned to the SAME signal_id
+    sig_counts_per_context = (result
+                               .groupby(CONTEXT_COLS + ['signal_id'])
+                               ['top_component'].transform('count'))
+    result['duplicate_signal_in_context'] = sig_counts_per_context > 1
+ 
+    # rank of each CS within its (context, signal) group — useful for sorting
+    result['cs_rank_in_signal'] = (result
+                                    .sort_values('best_pip', ascending=False)
+                                    .groupby(CONTEXT_COLS + ['signal_id'])
+                                    .cumcount() + 1)
+ 
+    # ── cross-context summary columns ─────────────────────────────────────────
+ 
+    result['eqtl_types_detected'] = (
+        result.groupby(['lead_snp'])['eqtl_type']
+        .transform(lambda x: '|'.join(sorted(x.unique())))
+    )
+    result['n_eqtl_types'] = (
+        result.groupby(['lead_snp'])['eqtl_type']
+        .transform('nunique')
+    )
+    result['n_contexts_with_signal'] = (
+        result.groupby(['lead_snp'])['celltype']
+        .transform('count')
+    )
+    # ── step 7: figures ───────────────────────────────────────────────────────
+    sig_metadata = {
+        row['signal_id']: {'lead': row['lead_snp'], 'pip': row['top_pip_snp']}
+        for _, row in signal_leads_df.iterrows()
+    }
+ 
+    if save_fig:
+        plot_network_comparison(G, cs_info, sig_metadata, gene_name)
+ 
+        gene_plot = gene_sig.copy()
+        gene_plot['-log10p'] = -np.log10(gene_plot['pvalue'])
+        best_per_snp = (gene_plot
+                        .sort_values('-log10p', ascending=False)
+                        .drop_duplicates('snps'))
+ 
+        n_signals  = signal_leads_df['signal_id'].nunique()
+        sig_colors = dict(zip(
+            sorted(signal_leads_df['signal_id'].unique()),
+            sns.color_palette('tab10', n_signals)
+        ))
+ 
+        fig, ax = plt.subplots(figsize=(14, 5))
+        ax.scatter(gene_plot['pos'], gene_plot['-log10p'],
+                   color='#cccccc', s=12, alpha=0.4,
+                   edgecolors='none', zorder=2)
+ 
+        for _, row in signal_leads_df.iterrows():
+            col      = sig_colors[row['signal_id']]
+            pip_rows = gene_plot[gene_plot['snps'] == row['top_pip_snp']]
+            if not pip_rows.empty:
+                ax.scatter(pip_rows['pos'], pip_rows['-log10p'],
+                           color=col, s=45, alpha=0.9,
+                           edgecolors='white', linewidths=0.4, zorder=4)
+                best = best_per_snp[
+                    best_per_snp['snps'] == row['top_pip_snp']].iloc[0]
+                ax.annotate(f"● {row['top_pip_snp']}",
+                            xy=(best['pos'], best['-log10p']),
+                            xytext=(0, 12), textcoords='offset points',
+                            fontsize=6, color=col, fontweight='bold',
+                            ha='center',
+                            arrowprops=dict(arrowstyle='->', color=col, lw=0.7))
+ 
+            if row['lead_was_replaced']:
+                sh_rows = gene_plot[gene_plot['snps'] == row['most_shared_snp']]
+                if not sh_rows.empty:
+                    ax.scatter(sh_rows['pos'], sh_rows['-log10p'],
+                               color=col, s=80, alpha=0.9,
+                               marker='D', edgecolors='black',
+                               linewidths=0.5, zorder=5)
+                    best2 = best_per_snp[
+                        best_per_snp['snps'] == row['most_shared_snp']].iloc[0]
+                    ax.annotate(
+                        f"◆ {row['most_shared_snp']}\n"
+                        f"({row['pct_CS_shared']}% of CS)",
+                        xy=(best2['pos'], best2['-log10p']),
+                        xytext=(0, -28), textcoords='offset points',
+                        fontsize=6, color=col, fontstyle='italic',
+                        ha='center',
+                        arrowprops=dict(arrowstyle='->', color=col,
+                                        lw=0.7, linestyle='dashed'))
+ 
+        sig_handles = [mpatches.Patch(fc=sig_colors[s], ec='none',
+                                       label=f'Signal {s}')
+                       for s in sorted(sig_colors)]
+        pip_h = plt.Line2D([0], [0], marker='o', color='none',
+                           markerfacecolor='grey', markersize=7,
+                           label='top PIP SNP (●)')
+        sh_h  = plt.Line2D([0], [0], marker='D', color='none',
+                           markerfacecolor='grey', markersize=7,
+                           markeredgecolor='black',
+                           label='most shared — replacement (◆)')
+        handles = sig_handles + [pip_h] + ([sh_h] if any_replaced else [])
+ 
+        ax.legend(handles=handles, fontsize=7, frameon=False, loc='upper left')
+        ax.set_xlabel('Genomic position', fontsize=10)
+        ax.set_ylabel('-log10(p-value)', fontsize=10)
+        replaced_str = ' ⚠ replacement used' if any_replaced else ''
+        ax.set_title(
+            f'{gene_name} — {n_signals} independent signals{replaced_str}',
+            fontsize=10)
+        ax.tick_params(axis='x', rotation=90)
+        plt.tight_layout()
+        plt.savefig(f'{FIG_DIR}/{gene_name}_signals.png',
+                    bbox_inches='tight', dpi=150)
+        plt.close()
+ 
+    return result, signal_leads_df
+ 
+ 
+# ═══════════════════════════════════════════════════════════════════════════════
+# TEST ON CARD8
+# ═══════════════════════════════════════════════════════════════════════════════
+a2m_df = Assoc_CS[Assoc_CS['featureID'] == 'A2M'].copy()
+result_a2m, leads_a2m = process_gene(a2m_df, 'A2M', save_fig=True)
+ 
+print("── CARD8 signal leads ──────────────────────────────────────────────────")
+print(leads_a2m.to_string(index=False))
+ 
+ 
+ 
+print(f"\n── result shape: {result_a2m.shape}  "
+      f"(should equal n unique CS = {a2m_df.groupby(CS_COLS).ngroups})")
+ 
+print("\n── rows per signal ─────────────────────────────────────────────────────")
+print(result_a2m.groupby('signal_id').size().reset_index(name='n_CS_rows'))
+ 
+print("\n── duplicate_signal_in_context cases ───────────────────────────────────")
+dups = result_a2m[result_a2m['duplicate_signal_in_context']]
+if dups.empty:
+    print("  none — every context maps each CS to a distinct signal  ✓")
+else:
+    print(dups[CS_COLS + ['signal_id', 'cs_rank_in_signal',
+                           'lead_snp', 'pvalue', 'beta']]
+          .sort_values(CONTEXT_COLS + ['signal_id'])
+          .to_string(index=False))
+ 
+print("\n── fallback SNP rows ────────────────────────────────────────────────────")
+fb = result_a2m[result_a2m['fallback_snp_used']]
+if fb.empty:
+    print("  none — lead SNP found in every context  ✓")
+else:
+    print(fb[CS_COLS + ['signal_id', 'lead_snp',
+                         'fallback_snp', 'pvalue', 'beta']]
+          .to_string(index=False))
+ 
+print("\n── sample: one context with 2 CS ───────────────────────────────────────")
+multi_cs_ctx = (result_a2m
+                .groupby(CONTEXT_COLS)
+                .filter(lambda x: len(x) >= 2)
+                .sort_values(CONTEXT_COLS + ['signal_id']))
+if not multi_cs_ctx.empty:
+    first_ctx = multi_cs_ctx[CONTEXT_COLS].iloc[0]
+    sample = multi_cs_ctx[
+        (multi_cs_ctx['celltype']   == first_ctx['celltype'])  &
+        (multi_cs_ctx['condition']  == first_ctx['condition']) &
+        (multi_cs_ctx['eqtl_type'] == first_ctx['eqtl_type'])
+    ]
+    print(sample[CS_COLS + ['signal_id', 'lead_snp', 'pvalue', 'beta',
+                              'duplicate_signal_in_context',
+                              'cs_rank_in_signal']].to_string(index=False))
+ 
+ 
+# ═══════════════════════════════════════════════════════════════════════════════
+# RUN ON ALL GENES
+# ═══════════════════════════════════════════════════════════════════════════════
+all_results  = []
+all_leads    = []
+failed_genes = []
+genes = Assoc_CS['featureID'].unique()
+print(f"\nProcessing {len(genes)} genes...\n")
+ 
+for gene in tqdm(genes, desc='genes'):
+    try:
+        gene_df = Assoc_CS[Assoc_CS['featureID'] == gene].copy()
+        if len(gene_df) < 2:
+            print(f"  ⚠ {gene}: only {len(gene_df)} row(s), skipping")
+            continue
+        result, leads = process_gene(gene_df, gene, save_fig=True)
+        result['featureID'] = gene
+        leads['featureID']  = gene
+        all_results.append(result)
+        all_leads.append(leads)
+    except Exception as e:
+        failed_genes.append({'gene': gene, 'error': str(e)})
+        print(f"  ❌ {gene}: {e}")
+        continue
+ 
+# ── combine ───────────────────────────────────────────────────────────────────
+results_all = pd.concat(all_results, ignore_index=True)
+leads_all   = pd.concat(all_leads,   ignore_index=True)
+ 
+# ── save ──────────────────────────────────────────────────────────────────────
+results_all.to_csv(f'{OUTPUT_DIR}/all_genes_results.csv',  index=False)
+leads_all.to_csv(  f'{OUTPUT_DIR}/all_genes_leads.csv',    index=False)
+if failed_genes:
+    pd.DataFrame(failed_genes).to_csv(
+        f'{OUTPUT_DIR}/failed_genes.csv', index=False)
+ 
+# ── summary ───────────────────────────────────────────────────────────────────
+print("\n" + "═"*60)
+print("DONE")
+print("═"*60)
+print(f"  Genes processed : {len(all_leads)}")
+print(f"  Genes failed    : {len(failed_genes)}")
+print(f"  Total CS rows   : {len(results_all)}")
+print(f"  Total signals   : {len(leads_all)}")
+ 
+print(f"\n  Signals per gene:")
+print(leads_all.groupby('featureID')['signal_id']
+      .nunique()
+      .value_counts()
+      .sort_index()
+      .rename_axis('n_signals')
+      .rename('n_genes')
+      .to_string())
+ 
+print(f"\n  Duplicate signal in context (≥2 CS → same signal):")
+dup_counts = (results_all
+              .groupby('featureID')['duplicate_signal_in_context']
+              .sum()
+              .rename('n_dup_rows'))
+print(f"    Genes with ≥1 duplicate : {(dup_counts > 0).sum()}")
+print(f"    Total duplicate rows    : {dup_counts.sum()}")
+ 
+print(f"\n  Fallback SNP usage:")
+fb_counts = (results_all
+             .groupby('featureID')['fallback_snp_used']
+             .sum()
+             .rename('n_fallback_rows'))
+print(f"    Genes with ≥1 fallback  : {(fb_counts > 0).sum()}")
+print(f"    Total fallback rows     : {fb_counts.sum()}")
+ 
+if failed_genes:
+    print(f"\n  Failed genes:")
+    for f in failed_genes:
+        print(f"    {f['gene']}: {f['error']}")
+ 
+print(f"\n  Outputs:")
+print(f"    {OUTPUT_DIR}/all_genes_results.csv")
+print(f"    {OUTPUT_DIR}/all_genes_leads.csv")
+print(f"    {FIG_DIR}/<gene>_signals.png")
+print(f"    {FIG_DIR}/<gene>_network.png")
