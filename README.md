@@ -21,7 +21,7 @@ They are meant to document what was done, not to be run as-is. Please refer to t
 | 5 | `5_scCODA.py` | Cell type compositional analysis| pertpy (scCODA) |
 | 6 | `6_eqtl_mapping_pipleine summary.sh` | QTL mapping from WGS genotypes: PCs as covariates, cis-QTL mapping (eQTLs,responseQTLs, isoformQTLs), SuSiE fine-mapping, permutation-based FDR| PCAForQTL, MatrixEQTL, susieR |
 | 7 | `7_wui_isoform_usage_new.py` | Weighted UTR index (WUI): one isoform-usage score per gene, per cell type and condition, used as the feature for isoform-usage QTLs | scUTRquant output |
-
+| 8 | `8_scDRS.sh` | Enrichment of GWAS trait signal in immune cell states: gene-level association from GWAS summary statistics (MAGMA), trait gene sets, disease scores on the pseudobulk logCPM object compared with matched control gene sets, and results summarized per cell type × condition | MAGMA, scDRS |
 
 ## Data availability
 
