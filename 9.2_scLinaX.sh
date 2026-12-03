@@ -1,5 +1,5 @@
 #!/bin/bash
-################################################################################
+###############################################################################
 # X-chromosome inactivation (XCI) from single-cell RNA-seq: allele-specific
 # expression on chrX in women, scLinaX, and downstream processing
 # (simplified overview: paths, SLURM settings and logging omitted)
