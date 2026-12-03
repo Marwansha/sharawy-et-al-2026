@@ -1,0 +1,168 @@
+#!/bin/bash
+# begin at hubproj_19594 directory
+
+PROJROOT=$(realpath ..)
+mkdir data && cd data
+BRANCH=BRANCH_june_2026
+#  We start from BAM per sample + barcodes + chrX_VCF, an we are going to run cellsnp-lite to get the SNP counts per cell known heterozygous SNPs, without further fiiltering.
+##########################################
+##########     skipped.        ###########
+##########################################
+
+# ## symlinking metadata
+# mkdir 00_metadata
+# ln -rs $PROJROOT/sclinaX/metadata.csv 00_metadata
+# ln -rs $PROJROOT/sclinaX/cellranger_barcode_list.txt 00_metadata
+
+# ## symlinking bam files locally
+# mkdir 10_bam_orig
+# for i in $PROJROOT/data/02_aligned/02_NovaSeq_full/CR_V7/*_CR7; do bn=$(basename -- ${i%_CR7}); ln -s $i/outs/possorted_genome_bam.bam ${bn}.bam; done
+# # due to poor quality:
+# rm 10_bam_orig/L146.bam -f
+
+# mkdir 20_bam_filtered
+# module load Python
+
+# # step 1
+# ## indexing
+# for i in 10_bam_orig/*bam; do bn=$(basename -- ${i%.bam}); sbatch -o 999_logs_MR/index_step1/$bn --job-name $bn -p dpl -A dpl --wrap "samtools index $i"; done
+
+# ## filtering
+# for i in 10_bam_orig/L*bam; do bn=$(basename -- $i); name=${bn%.bam}; echo $name; sbatch -A dpl -p dpl --job-name filter_$name -o 999_logs_MR/step1_filter_bam/${name}.log --wrap "python3 ../scripts/step1_filter_bam.py --metadata 00_metadata/metadata.csv --bam_input $i --bam_output 20_bam_filtered/$bn --library ${name#L} --chromosome X --column-filter sex=female"; done
+
+# # step 2
+# for i in 20_bam_filtered/L*bam; do bn=$(basename -- $i); name=${bn%.bam}; echo $bn; sbatch -A dpl -p dpl --job-name split_$bn -o 999_logs_MR/step2_split_from_metadata_${name}.log --wrap "python3 ../scripts/step2_split_from_metadata.py --metadata 00_metadata/metadata.csv --bam_input $i --library ${name#L} --output_prefix 30_split_id_condition/${name}___ --cols_to_group sample_id condition --target_col barcode_unique"; done
+
+
+# # merging step 2 products
+
+# ## 1st substep: sorting bams
+# for i in 30_split_id_condition/*bam; do bn=$(basename -- $i); name=${bn%.bam}; echo $bn; sbatch -A dpl -p common,dedicated -q fast --job-name sort_$bn -o 999_logs_MR/step2_sorting_${name}.log --wrap "samtools sort $i -o 40_sorted/${bn}"; done
+
+# ## 2nd substep
+# sh ../scripts/launch_merge_conditions.sh 40_sorted/ 50_merged/
+
+# # genotyping
+
+# mkdir 01_annotation
+# ln -rs ../../../../../WGS/Xchr/16_Phasing/Filtered_VCF_DPfixed_ANNOTATION_chrX.hg19_multianno.male_female_HardFiltered_noComplexReg_HWE_1e7_CR95_nonPAR_Phased_Shapeit5.bcf 01_annotation 01_annotation/
+# ln -rs ../../../data/references/cellranger_human_omicron_iav/fasta/genome.fa .
+
+
+# # selecting bam that have annotation in VCF
+# bcftools query -l 01_annotation/Filtered_VCF_DPfixed_ANNOTATION_chrX.hg19_multianno.male_female_HardFiltered_noComplexReg_HWE_1e7_CR95_nonPAR_Phased_Shapeit5.bcf > 01_annotation/annotated_samples.txt
+# mkdir 51_merged_annotated
+# shopt -s nullglob
+# for i in $(cat 01_annotation/annotated_samples.txt); do
+#   code=$(echo "${i#MIC}" | sed 's/^0*//')
+#   echo $i  $code
+#   files=(50_merged/LabExMI-${code}__*)
+#   if [ ${#files[@]} -gt 0 ]; then
+#     for f in "${files[@]}"; do
+#       ln -rs $f 51_merged_annotated/$(basename -- $f);
+#     done;
+#   fi;
+# done
+
+#indexing
+# for i in 51_merged_annotated/*bam; do bn=$(basename -- ${i%.bam}); sbatch -o 999_logs_MR/51_index/$bn.log --job-name $bn -p dpl -A dpl --wrap "samtools index $i"; done
+
+
+# extracting barcodes from metadata
+# mkdir 52_barcodes_individual_x_condition
+# for i in 51_merged_annotated/*bam; do bn=$(basename -- ${i%.bam}); individual=${bn%__*}; condition=${bn#*__} ; sbatch -o 999_logs_MR/extract_barcode/$bn.log --job-name xbc_$bn -p dpl -A dpl --wrap "python3 ../scripts/split_barcodes_individual_x_condition.py 00_metadata/metadata.csv $individual $condition 52_barcodes_individual_x_condition/$bn.txt"; done
+
+##########################################
+##########################################
+
+
+ CORRESP_FILE="/pasteur/helix/projects/LabExMI/singleCell/V3/scRNA_NS_IAV_COV//results/ZZ_data_export_2026_06_08/scLinaX/sample_corresp.tsv"
+ chrX_DIR="/pasteur/helix/projects/LabExMI/WGS/Xchr/17_LiftOver/"
+ nonPAR_VCF="${chrX_DIR}/Filtered_VCF_DPfixed_ANNOTATION_chrX.hg19_multianno.male_female_HardFiltered_noComplexReg_HWE_1e7_CR95_nonPAR_Phased_Shapeit5.LiftOverHg38.ACfixed.bcf"
+ PAR1_VCF="${chrX_DIR}/Filtered_VCF_DPfixed_ANNOTATION_chrX.hg19_multianno.only_female_minDP8_minGQ20_PARs_HWE_1e7_Filtered_noindel.PAR1_Phased_Shapeit5.LiftOverHg38.ACfixed.bcf"
+ PAR2_VCF="${chrX_DIR}/Filtered_VCF_DPfixed_ANNOTATION_chrX.hg19_multianno.only_female_minDP8_minGQ20_PARs_HWE_1e7_Filtered_noindel.PAR2_Phased_Shapeit5.LiftOverHg38.ACfixed.bcf"
+ nonPAR_FEMALE_VCF="${chrX_DIR}/Filtered_VCF_DPfixed_ANNOTATION_chrX.hg19_multianno.only_female_HardFiltered_noComplexReg_HWE_1e7_CR95_nonPAR_Phased_Shapeit5.LiftOverHg38.ACfixed.bcf"
+ 
+ CLEAN_VCF="/pasteur/helix/projects/LabExMI/WGS/Xchr/18_vcf_clean/chrX_female_clean.vcf.gz"
+ 
+ ID_FEMALES=/pasteur/helix/projects/LabExMI/WGS/Xchr/MIC_female_SampleIDs.list
+ # define non PAR females VCF
+ bcftools view -S ${ID_FEMALES} ${nonPAR_VCF} --force-samples -O z -W -o ${nonPAR_FEMALE_VCF}
+ chmod 770 ${nonPAR_FEMALE_VCF}
+ chmod 770 ${nonPAR_FEMALE_VCF}.csi
+# merge into a single VCF
+ bcftools concat ${PAR1_VCF} ${nonPAR_FEMALE_VCF} ${PAR2_VCF} -O z -W -o ${CLEAN_VCF}
+chmod 770 ${CLEAN_VCF}*
+
+
+mkdir ${BRANCH}/59bis_cellsnp_prepare
+module load samtools
+for i in 51_merged_annotated/*bam; do
+  echo $i
+  SAMPLE_ID=$(basename ${i%.bam})
+	# find MICID matching the target individual
+  MIC_ID=`grep -i ${SAMPLE_ID} $CORRESP_FILE | cut -f 2`
+	# extract specific IID and filter out homozygous SNPs (WARNING NOT TESTED YET)
+	bcftools view -s $MIC_ID ${nonPAR_VCF} | bcftools view -i 'GT="het"' -Oz > ${BRANCH}/59bis_cellsnp_prepare/output_${SAMPLE_ID}_het_nonPAR.bcf
+	bcftools view -s $MIC_ID ${PAR1_VCF} | bcftools view -i 'GT="het"' -Oz > ${BRANCH}/59bis_cellsnp_prepare/output_${SAMPLE_ID}_het_PAR1.bcf
+	bcftools view -s $MIC_ID ${PAR2_VCF} | bcftools view -i 'GT="het"' -Oz > ${BRANCH}/59bis_cellsnp_prepare/output_${SAMPLE_ID}_het_PAR2.bcf
+# concatetenate all 3 VCFs, keep only target individual, and keep only heterozygous SNPs (WARNING NOT TESTED YET)
+  bcftools concat ${BRANCH}/59bis_cellsnp_prepare/output_${SAMPLE_ID}_het_PAR1.bcf ${BRANCH}/59bis_cellsnp_prepare/output_${SAMPLE_ID}_het_nonPAR.bcf ${BRANCH}/59bis_cellsnp_prepare/output_${SAMPLE_ID}_het_PAR2.bcf -o ${BRANCH}/59bis_cellsnp_prepare/output_${SAMPLE_ID}_het_chrX.vcf
+done
+# CELLSNP-LITE
+for i in 51_merged_annotated/*bam; do bn=$(basename -- ${i%.bam}); sbatch -o 999_logs_MR/cellsnp-lite/V2_$bn.log --job-name $bn -p geh -A geh --wrap "../programs/cellsnp-lite-1.2.3/cellsnp-lite -s $i --minCOUNT 1 -b 52_barcodes_individual_x_condition/$bn.txt --UMItag UB --minMAF 0.00001 --minMAPQ 20 --refseq 01_annotation/genome.fa --chrom=X -R ${BRANCH}/59bis_cellsnp_prepare/output_${bn}_het_chrX.vcf -O ${BRANCH}/60_cellsnp/$bn.X.snp.call"; done
+# change chrX for X in VCF files
+for i in 51_merged_annotated/*bam; do bn=$(basename -- ${i%.bam}); sed -i "s/chrX/X/g" ${BRANCH}/60_cellsnp/$bn.X.snp.call/cellSNP.base.vcf; done
+
+# R processing
+mkdir ${BRANCH}/61_cellsnp_summary
+for i in ${BRANCH}/60_cellsnp/*.X.snp.call; do Rscript ../scripts/provided_by_authors/RCODE_process_cellsnp.r ${i}/cellSNP.samples.tsv ${i}/cellSNP.tag.AD.mtx ${i}/cellSNP.tag.DP.mtx ${i}/cellSNP.tag.OTH.mtx ${i}/cellSNP.base.vcf ${BRANCH}/61_cellsnp_summary/$(basename -- $i).summary.tsv.gz; done
+
+
+# overall summary
+mkdir -p ${BRANCH}/62_overall_summary
+echo -e "SNP_ID\tCHR\tPOS\tREF\tALT\tcell_barcode\tREFcount\tALTcount\tOTHcount\tSample_ID" > ${BRANCH}/62_overall_summary/X.cellsnp.snp.call.summary.tsv
+
+for sample in ${BRANCH}/61_cellsnp_summary/*.summary.tsv.gz;
+do
+echo $sample;
+SAMPLE_ID=$(basename ${sample%.X.snp.call.summary.tsv.gz});
+echo $SAMPLE_ID;
+zcat $sample | awk 'NR>1 {{print $0"\t'$SAMPLE_ID'"}}' >> ${BRANCH}/62_overall_summary/X.cellsnp.snp.call.summary.tsv
+done
+
+gzip -f ${BRANCH}/62_overall_summary/X.cellsnp.snp.call.summary.tsv
+
+
+# ANNOVAR
+## prepare (deactivated)
+
+# for DB in refGene ensGene avsnp150 1000g2015aug gnomad312_genome
+# do
+# LC_ALL=C ../programs/annovar/annotate_variation.pl -downdb -buildver hg38 -webfrom annovar ${DB} 03_annovar_databases
+# done
+
+zcat ${BRANCH}/62_overall_summary/X.cellsnp.snp.call.summary.tsv.gz | \
+awk -F"\t" 'NR>1 {print $2"\t"$3"\t"$3"\t"$4"\t"$5"\t"$1}' | \
+LANG=C sort | LANG=C uniq \
+> ${BRANCH}/62_overall_summary/X.cellsnp.snp.call.summary.annov.input
+
+mkdir ${BRANCH}/63_annovar
+../programs/annovar/table_annovar.pl \
+${BRANCH}/62_overall_summary/X.cellsnp.snp.call.summary.annov.input \
+03_annovar_databases/ -buildver hg38 \
+-out ${BRANCH}/63_annovar/X.cellsnp.snp.call \
+-remove -protocol refGene,ensGene,avsnp150,EAS.sites.2015_08,SAS.sites.2015_08,EUR.sites.2015_08,gnomad312_genome \
+-operation g,g,f,f,f,f,f -nastring NA -polish
+
+## QC
+
+ mkdir ${BRANCH}/53_all_barcodes
+ cat 52_barcodes_individual_x_condition/*.txt > ${BRANCH}/53_all_barcodes/all.txt
+ gzip ${BRANCH}/53_all_barcodes/all.txt
+
+Rscript ../scripts/merge_annotation_and_QC.r \
+${BRANCH}/62_overall_summary/X.cellsnp.snp.call.summary.tsv.gz \
+${BRANCH}/63_annovar/X.cellsnp.snp.call.hg38_multianno.txt \
+${BRANCH}/53_all_barcodes/all.txt.gz \
+00_metadata/metadata.csv.gz
